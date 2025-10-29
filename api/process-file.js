@@ -1,21 +1,24 @@
-// File Processor API - Supabase Storage Only (No formidable) - V2
-// This API only processes files from Supabase Storage URLs
-// No direct file uploads supported - use Supabase Storage first
+// Generic File Processor API with Monetization
+// Processes Excel/CSV files from Supabase Storage URLs
+// Returns processed JSON data (no database storage)
+// Supports any file structure - no fixed headers
 const { createClient } = require("@supabase/supabase-js");
 const XLSX = require("xlsx");
 const csv = require("csv-parser");
-const fs = require("fs-extra");
-const path = require("path");
-const fetch = require("node-fetch");
+const {
+  getUserByApiKey,
+  checkUsageLimits,
+  recordUsage,
+} = require("./utils/usage-tracker");
+const {
+  getPlanLimits,
+  calculatePayPerUseCost,
+  checkRowLimit,
+} = require("./utils/plan-limits");
 
-// Supabase configuration
-const supabaseUrl = "https://tphpqptsskwnjtlsgrwj.supabase.co";
-const supabaseKey =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwaHBxcHRzc2t3bmp0bHNncndqIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1Njg4MzgwNiwiZXhwIjoyMDcyNDU5ODA2fQ.jc4SR2v3HIBGUMHQDYE9BcAzbo8PGkUDWFmNr2eSN4s";
-
+// Supabase configuration - centralized
+const { supabaseUrl, supabaseKey } = require("./config/supabase");
 const supabase = createClient(supabaseUrl, supabaseKey);
-
-// Job tracking removed - not needed for serverless environment
 
 // Configure API route for Vercel
 const config = {
@@ -24,158 +27,54 @@ const config = {
   },
 };
 
-// Helper function to convert headers to snake_case
+// Helper function to convert headers to clean snake_case keys
 function toSnakeCase(str) {
   return str
+    .toString()
+    .trim()
     .replace(/\s+/g, "_")
     .replace(/[^a-zA-Z0-9_]/g, "")
     .replace(/([A-Z])/g, "_$1")
     .toLowerCase()
-    .replace(/^_/, "");
+    .replace(/^_/, "")
+    .replace(/_+/g, "_");
 }
 
-// Mapping from Excel headers to database column names
-const headerMapping = {
-  // Exact mappings from the actual Excel file
-  "STP": "stp",
-  "Sales Region": "sales_region",
-  "Sales District Code": "sales_district_code",
-  "Sales District": "sales_district",
-  "Plant Code": "plant_code",
-  "Plant": "plant",
-  "Sales Area Code": "sales_area_code",
-  "Sales Area": "sales_area",
-  "Sales team Code": "sales_team_code",
-  "Sales Team": "sales_team",
-  "Sales Sector Code": "sales_sector_code",
-  "Sales Sector": "sales_sector",
-  "Sales Contact Name": "sales_contact_name",
-  "Sales Contact Surnam": "sales_contact_surnam",
-  "Sales Contact Teleph": "sales_contact_teleph",
-  "Sold-to party": "sold_to_party",
-  "Outlet Name": "outlet_name",
-  "Street Name": "street_name",
-  "BAS:  Street 4": "bas_street_4",
-  "BAS: Street 5": "bas_street_5",
-  "Latitude": "latitude",
-  "Longitude": "longitude",
-  "Postal Code": "postal_code",
-  "Geographical Location": "geographical_location",
-  "Licence Type": "licence_type",
-  "License number": "license_number",
-  "Created on": "created_on",
-  "Account group Code": "account_group_code",
-  "Account Group": "account_group",
-  "Segment": "segment",
-  "Sub Segment": "sub_segment",
-  "Beer Category/Strategy": "beer_category_strategy",
-  "Local Channel": "local_channel",
-  "Call Frequency": "call_frequency",
-  "National Group Code": "national_group_code",
-  "National Group": "national_group",
-  "Regional Group": "regional_group",
-  "Regional Group Code": "regional_group_code",
-  "Dead & Dying Indicator": "dead_dying_indicator",
-  "TSP Call Frequency                               (# Calls per 4 Week Cycle)": "tsp_call_frequency",
-  "TSP Call Duration (Minutes per Call)": "tsp_call_duration",
-  "TSP Rep Type": "tsp_rep_type",
-  "HE Outlet": "he_outlet",
-  "Delivery Code": "delivery_code",
-  "Merhandising Call": "merchandising_call",
-  "BEES Registered": "bees_registered",
-  "BEES Registration Date": "bees_registration_date",
-  "Licence Expiry Date.": "licence_expiry_date_1",
-  "Payer #": "payer_number",
-  "Payment Terms": "payment_terms",
-  "Payment Method": "payment_method",
-  "License Expiry Date": "license_expiry_date_2",
-  "Delivery Long": "delivery_long",
-  "Delivery Lat": "delivery_lat",
-  "Ind: Delivery on Mon": "ind_delivery_on_mon",
-  "Ind: Delivery on Tue": "ind_delivery_on_tue",
-  "Ind: Delivery on Wed": "ind_delivery_on_wed",
-  "Ind: Delivery on Thu": "ind_delivery_on_thu",
-  "Ind: Delivery on Fri": "ind_delivery_on_fri",
-  "Ind: Delivery on Sat": "ind_delivery_on_sat",
-  "Ind: Delivery on Sun": "ind_delivery_on_sun",
-  "Draught Outlet": "draught_outlet",
-  "Fridge Outlet": "fridge_outlet"
-};
-
-// Function to map Excel header to database column name
-function mapHeaderToColumn(header) {
-  // First try exact match
-  if (headerMapping[header]) {
-    return headerMapping[header];
-  }
-  
-  // Try case-insensitive match
-  const lowerHeader = header.toLowerCase().trim();
-  for (const [excelHeader, dbColumn] of Object.entries(headerMapping)) {
-    if (excelHeader.toLowerCase().trim() === lowerHeader) {
-      return dbColumn;
-    }
-  }
-  
-  // If no match found, convert to snake_case and return
-  return toSnakeCase(header);
-}
-
-// Helper function to clean and validate data
-function cleanData(row, headers) {
+// Generic function to clean and normalize data - works with any structure
+function cleanRowData(row, headers) {
   const cleanedRow = {};
 
   headers.forEach((header, index) => {
-    const key = mapHeaderToColumn(header);
-    let value = row[index] || row[header] || null;
+    const key = toSnakeCase(header);
+    let value = row[index] !== undefined ? row[index] : row[header] || null;
 
     // Clean up the value
     if (typeof value === "string") {
       value = value.trim();
-      if (value === "" || value === "null" || value === "undefined") {
+      if (
+        value === "" ||
+        value === "null" ||
+        value === "undefined" ||
+        value === "N/A"
+      ) {
         value = null;
       }
     }
 
-    // Convert specific fields to appropriate types
-    if (
-      key === "latitude" ||
-      key === "longitude" ||
-      key === "delivery_long" ||
-      key === "delivery_lat"
-    ) {
-      value = value ? parseFloat(value) : null;
-    }
-
-    if (
-      key === "call_frequency" ||
-      key === "tsp_call_frequency" ||
-      key === "tsp_call_duration"
-    ) {
-      value = value ? parseInt(value) : null;
-    }
-
-    if (
-      key.includes("ind_delivery") ||
-      key === "dead_dying_indicator" ||
-      key === "he_outlet" ||
-      key === "merchandising_call" ||
-      key === "bees_registered" ||
-      key === "draught_outlet" ||
-      key === "fridge_outlet"
-    ) {
-      if (typeof value === "string") {
-        value =
-          value.toLowerCase() === "true" ||
-          value.toLowerCase() === "yes" ||
-          value === "1";
-      }
-    }
-
-    if (key.includes("date") || key === "created_on") {
-      if (value) {
-        const date = new Date(value);
-        value = isNaN(date.getTime()) ? null : date.toISOString();
+    // Try to auto-detect numeric values
+    if (value !== null && typeof value === "string" && value !== "") {
+      // Check if it's a number
+      if (!isNaN(value) && !isNaN(parseFloat(value))) {
+        // Check if it should be float or int
+        if (value.includes(".")) {
+          value = parseFloat(value);
+        } else {
+          const num = parseInt(value);
+          // Only convert if it's a reasonable integer (not a huge number that might be an ID)
+          if (Math.abs(num) < 1e15) {
+            value = num;
+          }
+        }
       }
     }
 
@@ -185,75 +84,29 @@ function cleanData(row, headers) {
   return cleanedRow;
 }
 
-// Function to process XLSX file
-async function processXLSX(filePath) {
-  try {
-    const workbook = XLSX.readFile(filePath);
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-
-    if (jsonData.length === 0) {
-      throw new Error("No data found in the file");
-    }
-
-    const headers = jsonData[0];
-    const rows = jsonData.slice(1);
-
-    return { headers, rows };
-  } catch (error) {
-    throw new Error(`Error processing XLSX file: ${error.message}`);
-  }
-}
-
-// Function to process CSV file
-async function processCSV(filePath) {
-  return new Promise((resolve, reject) => {
-    const results = [];
-    const headers = [];
-    let isFirstRow = true;
-
-    fs.createReadStream(filePath)
-      .pipe(csv())
-      .on("data", (data) => {
-        if (isFirstRow) {
-          headers.push(...Object.keys(data));
-          isFirstRow = false;
-        }
-        results.push(Object.values(data));
-      })
-      .on("end", () => {
-        resolve({ headers, rows: results });
-      })
-      .on("error", (error) => {
-        reject(new Error(`Error processing CSV file: ${error.message}`));
-      });
-  });
-}
-
 // Function to process XLSX file from URL
 async function processXLSXFromUrl(fileUrl) {
   try {
     // Extract file path from URL
-    const urlParts = fileUrl.split('/storage/v1/object/public/');
+    const urlParts = fileUrl.split("/storage/v1/object/public/");
     if (urlParts.length !== 2) {
-      throw new Error('Invalid Supabase Storage URL format');
+      throw new Error("Invalid Supabase Storage URL format");
     }
-    
+
     const filePath = urlParts[1];
-    const pathParts = filePath.split('/');
+    const pathParts = filePath.split("/");
     const bucketName = pathParts[0];
-    const fileName = pathParts.slice(1).join('/');
-    
+    const fileName = pathParts.slice(1).join("/");
+
     // Download file using Supabase client
     const { data, error } = await supabase.storage
       .from(bucketName)
       .download(fileName);
-    
+
     if (error) {
       throw new Error(`Failed to download file: ${error.message}`);
     }
-    
+
     const arrayBuffer = await data.arrayBuffer();
     const workbook = XLSX.read(arrayBuffer, { type: "array" });
     const sheetName = workbook.SheetNames[0];
@@ -264,10 +117,10 @@ async function processXLSXFromUrl(fileUrl) {
       throw new Error("No data found in the file");
     }
 
-    const headers = jsonData[0];
+    const headers = jsonData[0].map((h) => (h ? h.toString() : ""));
     const rows = jsonData.slice(1);
 
-    return { headers, rows };
+    return { headers, rows, fileSize: arrayBuffer.byteLength };
   } catch (error) {
     throw new Error(`Error processing XLSX file: ${error.message}`);
   }
@@ -277,110 +130,68 @@ async function processXLSXFromUrl(fileUrl) {
 async function processCSVFromUrl(fileUrl) {
   try {
     // Extract file path from URL
-    const urlParts = fileUrl.split('/storage/v1/object/public/');
+    const urlParts = fileUrl.split("/storage/v1/object/public/");
     if (urlParts.length !== 2) {
-      throw new Error('Invalid Supabase Storage URL format');
+      throw new Error("Invalid Supabase Storage URL format");
     }
-    
+
     const filePath = urlParts[1];
-    const pathParts = filePath.split('/');
+    const pathParts = filePath.split("/");
     const bucketName = pathParts[0];
-    const fileName = pathParts.slice(1).join('/');
-    
+    const fileName = pathParts.slice(1).join("/");
+
     // Download file using Supabase client
     const { data, error } = await supabase.storage
       .from(bucketName)
       .download(fileName);
-    
+
     if (error) {
       throw new Error(`Failed to download file: ${error.message}`);
     }
-    
-    const text = await data.text();
-    const lines = text.split("\n");
-    const headers = lines[0].split(",").map((h) => h.trim());
-    const rows = lines
-      .slice(1)
-      .map((line) => line.split(",").map((cell) => cell.trim()));
 
-    return { headers, rows };
+    const text = await data.text();
+    const fileSize = new TextEncoder().encode(text).length;
+
+    // Better CSV parsing using csv-parser approach
+    const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+    if (lines.length === 0) {
+      throw new Error("No data found in the file");
+    }
+
+    // Parse first line as headers
+    const headerLine = lines[0];
+    const headers = headerLine
+      .split(",")
+      .map((h) => h.trim().replace(/^"|"$/g, ""))
+      .map((h) => (h ? h.toString() : ""));
+
+    // Parse remaining lines as rows
+    const rows = lines.slice(1).map((line) => {
+      // Simple CSV parsing (handles quoted values)
+      const row = [];
+      let current = "";
+      let inQuotes = false;
+
+      for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"') {
+          inQuotes = !inQuotes;
+        } else if (char === "," && !inQuotes) {
+          row.push(current.trim());
+          current = "";
+        } else {
+          current += char;
+        }
+      }
+      row.push(current.trim()); // Add last field
+
+      return row;
+    });
+
+    return { headers, rows, fileSize };
   } catch (error) {
     throw new Error(`Error processing CSV file: ${error.message}`);
   }
-}
-
-// Function to create JSON batches
-async function createJSONBatches(rows, headers, batchSize = 1000) {
-  const batches = [];
-  const totalBatches = Math.ceil(rows.length / batchSize);
-
-  for (let i = 0; i < totalBatches; i++) {
-    const start = i * batchSize;
-    const end = Math.min(start + batchSize, rows.length);
-    const batchRows = rows.slice(start, end);
-
-    const processedRows = batchRows.map((row) => cleanData(row, headers));
-
-    const batchData = {
-      batch_number: i + 1,
-      total_batches: totalBatches,
-      rows_in_batch: processedRows.length,
-      created_at: new Date().toISOString(),
-      data: processedRows,
-    };
-
-    const fileName = `outlets_batch_${i + 1}_of_${totalBatches}.json`;
-    const filePath = path.join("/tmp", fileName);
-
-    await fs.writeJson(filePath, batchData, { spaces: 2 });
-
-    batches.push({
-      fileName,
-      filePath,
-      batchNumber: i + 1,
-      rowCount: processedRows.length,
-    });
-  }
-
-  return batches;
-}
-
-// Function to seed data to Supabase
-async function seedToSupabase(batches) {
-  const results = [];
-  const totalBatches = batches.length;
-
-  for (let i = 0; i < batches.length; i++) {
-    const batch = batches[i];
-    try {
-      const batchData = await fs.readJson(batch.filePath);
-
-      // Insert data into Supabase
-      const { data, error } = await supabase
-        .from("outlets")
-        .insert(batchData.data);
-
-      if (error) {
-        throw error;
-      }
-
-      results.push({
-        batchNumber: batch.batchNumber,
-        status: "success",
-        rowsInserted: batch.rowCount,
-        message: `Successfully inserted ${batch.rowCount} rows`,
-      });
-    } catch (error) {
-      results.push({
-        batchNumber: batch.batchNumber,
-        status: "error",
-        rowsInserted: 0,
-        message: `Error inserting batch: ${error.message}`,
-      });
-    }
-  }
-
-  return results;
 }
 
 // CORS middleware function
@@ -392,7 +203,7 @@ function setCORSHeaders(res) {
   );
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control"
+    "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, X-API-Key"
   );
   res.setHeader("Access-Control-Max-Age", "86400");
   res.setHeader("Access-Control-Allow-Credentials", "false");
@@ -402,72 +213,7 @@ function setCORSHeaders(res) {
   );
 }
 
-// Function to handle Supabase Storage URL uploads - Updated
-async function handleSupabaseStorageUpload(
-  req,
-  res,
-  fileUrl,
-  fileName,
-  fileType
-) {
-  try {
-    // Process the file based on type
-    let headers, rows;
-    const fileExtension = fileType || fileName?.split(".").pop()?.toLowerCase();
-
-    if (fileExtension === "xlsx") {
-      ({ headers, rows } = await processXLSXFromUrl(fileUrl));
-    } else if (fileExtension === "csv") {
-      ({ headers, rows } = await processCSVFromUrl(fileUrl));
-    } else {
-      return res.status(400).json({
-        error: "Invalid file type. Please upload XLSX or CSV files only.",
-      });
-    }
-
-    console.log(
-      `Processing ${rows.length} rows with ${headers.length} columns`
-    );
-
-    // Create JSON batches
-    const batches = await createJSONBatches(rows, headers);
-    console.log(`Created ${batches.length} JSON batches`);
-
-    // Seed data to Supabase
-    const seedResults = await seedToSupabase(batches);
-
-    // Calculate final results
-    const successCount = seedResults.filter(
-      (r) => r.status === "success"
-    ).length;
-    const errorCount = seedResults.filter((r) => r.status === "error").length;
-    const totalRowsProcessed = seedResults.reduce(
-      (sum, r) => sum + r.rowsInserted,
-      0
-    );
-
-    res.status(200).json({
-      success: true,
-      message: "File processed successfully from Supabase Storage",
-      summary: {
-        totalRows: rows.length,
-        totalBatches: batches.length,
-        successfulBatches: successCount,
-        failedBatches: errorCount,
-        totalRowsInserted: totalRowsProcessed,
-      },
-      batchResults: seedResults,
-    });
-  } catch (error) {
-    console.error("Error processing Supabase Storage file:", error);
-    res.status(500).json({
-      error: "Internal server error",
-      message: error.message,
-    });
-  }
-}
-
-// Main API handler - SUPPORT BOTH DIRECT UPLOAD AND SUPABASE STORAGE
+// Main API handler
 async function handler(req, res) {
   // Set CORS headers first
   setCORSHeaders(res);
@@ -483,11 +229,32 @@ async function handler(req, res) {
   }
 
   try {
+    // Extract API key from headers
+    const authHeader =
+      req.headers.authorization ||
+      req.headers["x-api-key"] ||
+      req.headers["x-api-token"];
+    const apiKey = authHeader
+      ? authHeader.replace("Bearer ", "").replace("ApiKey ", "").trim()
+      : null;
 
-    // Only handle Supabase Storage URL requests
+    // Get user by API key (or default to free tier for web interface)
+    const { user, error: userError } = await getUserByApiKey(apiKey);
+    if (userError && apiKey) {
+      return res.status(401).json({
+        error: "Authentication failed",
+        message: userError,
+      });
+    }
+
+    // Get plan limits
+    const planLimits = getPlanLimits(user.plan_tier);
+    console.log(`User: ${user.id}, Plan: ${planLimits.name}`);
+
+    // Validate content type
     if (!req.headers["content-type"]?.includes("application/json")) {
       return res.status(400).json({
-        error: "This API only accepts Supabase Storage URLs. Please send JSON with fileUrl, fileName, and fileType.",
+        error: "This API accepts JSON with fileUrl, fileName, and fileType.",
       });
     }
 
@@ -500,17 +267,100 @@ async function handler(req, res) {
       });
     }
 
-    // Handle Supabase Storage URL
-    await handleSupabaseStorageUpload(
-      req,
-      res,
-      fileUrl,
-      fileName,
-      fileType
+    // Process the file based on type
+    let headers, rows, fileSize;
+    const fileExtension = fileType || fileName?.split(".").pop()?.toLowerCase();
+
+    if (fileExtension === "xlsx") {
+      ({ headers, rows, fileSize } = await processXLSXFromUrl(fileUrl));
+    } else if (fileExtension === "csv") {
+      ({ headers, rows, fileSize } = await processCSVFromUrl(fileUrl));
+    } else {
+      return res.status(400).json({
+        error: "Invalid file type. Please upload XLSX or CSV files only.",
+      });
+    }
+
+    console.log(
+      `Processing ${rows.length} rows with ${headers.length} columns, ${(
+        fileSize /
+        1024 /
+        1024
+      ).toFixed(2)}MB`
     );
+
+    // Check usage limits BEFORE processing (saves compute resources)
+    const usageCheck = await checkUsageLimits(user, fileSize, rows.length);
+    if (!usageCheck.allowed) {
+      return res.status(403).json({
+        error: "Usage limit exceeded",
+        message: usageCheck.error,
+        plan: planLimits.name,
+        usage: usageCheck.usage || null,
+      });
+    }
+
+    // Check row limit
+    const rowCheck = checkRowLimit(rows.length, planLimits);
+    if (!rowCheck.valid) {
+      return res.status(403).json({
+        error: "Row limit exceeded",
+        message: rowCheck.message,
+        plan: planLimits.name,
+        rows: rows.length,
+        limit: planLimits.maxRowsPerFile,
+      });
+    }
+
+    // Process all rows into clean JSON format
+    const processedData = rows.map((row) => cleanRowData(row, headers));
+
+    // Calculate cost for pay-per-use plans
+    let cost = 0;
+    if (user.plan_tier === "pay_per_use") {
+      cost = calculatePayPerUseCost(rows.length, 1);
+      console.log(`Pay-per-use cost: $${cost.toFixed(2)}`);
+    }
+
+    // Record usage after successful processing
+    const usageResult = await recordUsage(user, rows.length, cost);
+    if (!usageResult.success) {
+      console.error("Warning: Failed to record usage:", usageResult.error);
+      // Continue anyway - don't fail the request if usage tracking fails
+    }
+
+    // Return processed data (NO DATABASE STORAGE)
+    res.status(200).json({
+      success: true,
+      message: "File processed successfully",
+      data: {
+        fileName: fileName || "file.xlsx",
+        totalRows: rows.length,
+        totalColumns: headers.length,
+        headers: headers.map((h) => ({
+          original: h,
+          key: toSnakeCase(h),
+        })),
+        rows: processedData,
+        processedAt: new Date().toISOString(),
+      },
+      summary: {
+        fileSize: fileSize,
+        fileSizeMB: (fileSize / 1024 / 1024).toFixed(2),
+        totalRows: rows.length,
+        totalColumns: headers.length,
+      },
+      ...(user.plan_tier === "pay_per_use" && {
+        billing: {
+          cost: cost,
+          currency: "USD",
+          rows: rows.length,
+          rate: planLimits.pricing,
+        },
+      }),
+    });
   } catch (error) {
     console.error("Error processing file:", error);
-
     res.status(500).json({
       error: "Internal server error",
       message: error.message,

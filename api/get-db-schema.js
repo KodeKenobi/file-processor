@@ -1,10 +1,8 @@
 // Get database schema
 const { createClient } = require("@supabase/supabase-js");
 
-const supabaseUrl = "https://tphpqptsskwnjtlsgrwj.supabase.co";
-const supabaseKey =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwaHBxcHRzc2t3bmp0bHNncndqIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1Njg4MzgwNiwiZXhwIjoyMDcyNDU5ODA2fQ.jc4SR2v3HIBGUMHQDYE9BcAzbo8PGkUDWFmNr2eSN4s";
-
+// Supabase configuration - centralized
+const { supabaseUrl, supabaseKey } = require("./config/supabase");
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 const config = {

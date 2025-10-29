@@ -1,9 +1,8 @@
 // Delete all outlets from the database
 const { createClient } = require("@supabase/supabase-js");
 
-const supabaseUrl = "https://tphpqptsskwnjtlsgrwj.supabase.co";
-const supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwaHBxcHRzc2t3bmp0bHNncndqIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1Njg4MzgwNiwiZXhwIjoyMDcyNDU5ODA2fQ.jc4SR2v3HIBGUMHQDYE9BcAzbo8PGkUDWFmNr2eSN4s";
-
+// Supabase configuration - centralized
+const { supabaseUrl, supabaseKey } = require("./config/supabase");
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 const config = {
@@ -37,21 +36,20 @@ async function handler(req, res) {
       return res.status(500).json({
         error: "Failed to delete outlets",
         message: error.message,
-        details: error
+        details: error,
       });
     }
 
     res.status(200).json({
       success: true,
       message: "All outlets deleted successfully",
-      deletedCount: data?.length || "unknown"
+      deletedCount: data?.length || "unknown",
     });
-
   } catch (error) {
     res.status(500).json({
       error: "Delete failed",
       message: error.message,
-      stack: error.stack
+      stack: error.stack,
     });
   }
 }

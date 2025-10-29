@@ -47,6 +47,9 @@
     },
     "api/extract-pdf.js": {
       "maxDuration": 60
+    },
+    "api/manage-api-keys.js": {
+      "maxDuration": 30
     }
   }
 }

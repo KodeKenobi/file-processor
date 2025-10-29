@@ -3,11 +3,8 @@
 const { createClient } = require("@supabase/supabase-js");
 const PDFParser = require("pdf2json");
 
-// Supabase configuration
-const supabaseUrl = "https://tphpqptsskwnjtlsgrwj.supabase.co";
-const supabaseKey =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwaHBxcHRzc2t3bmp0bHNncndqIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1Njg4MzgwNiwiZXhwIjoyMDcyNDU5ODA2fQ.jc4SR2v3HIBGUMHQDYE9BcAzbo8PGkUDWFmNr2eSN4s";
-
+// Supabase configuration - centralized
+const { supabaseUrl, supabaseKey } = require("./config/supabase");
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Configure API route for Vercel
@@ -41,7 +38,7 @@ async function extractTextFromPDF(pdfBuffer) {
   return new Promise((resolve, reject) => {
     try {
       const pdfParser = new PDFParser(null, 1);
-      
+
       pdfParser.on("pdfParser_dataError", (errData) => {
         reject(new Error(`Failed to parse PDF: ${errData.parserError}`));
       });
@@ -151,10 +148,10 @@ async function handler(req, res) {
     const { fileUrl, fileName, fileData } = body;
 
     let pdfBuffer;
-    
+
     // Handle base64 file data
     if (fileData) {
-      pdfBuffer = Buffer.from(fileData, 'base64');
+      pdfBuffer = Buffer.from(fileData, "base64");
     } else if (!fileUrl) {
       return res.status(400).json({
         error: "fileUrl is required. Please provide a Supabase Storage URL.",

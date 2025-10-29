@@ -3,10 +3,8 @@ const { createClient } = require("@supabase/supabase-js");
 const XLSX = require("xlsx");
 const fetch = require("node-fetch");
 
-// Supabase configuration
-const supabaseUrl = "https://tphpqptsskwnjtlsgrwj.supabase.co";
-const supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwaHBxcHRzc2t3bmp0bHNncndqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTY4ODM4MDYsImV4cCI6MjA3MjQ1OTgwNn0.Za_gtehw-0gNdvzHWshXKXiS7AkDON6kSOKCDpsReJg";
-
+// Supabase configuration - centralized
+const { supabaseUrl, supabaseKey } = require("./config/supabase");
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // In-memory job tracking
@@ -22,8 +20,14 @@ const config = {
 // CORS headers function
 function setCORSHeaders(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control");
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "POST, GET, OPTIONS, PUT, DELETE"
+  );
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control"
+  );
   res.setHeader("Access-Control-Max-Age", "86400");
   res.setHeader("Access-Control-Allow-Credentials", "false");
 }
@@ -55,17 +59,37 @@ function cleanData(row, headers) {
     }
 
     // Convert specific fields to appropriate types
-    if (key === "latitude" || key === "longitude" || key === "delivery_long" || key === "delivery_lat") {
+    if (
+      key === "latitude" ||
+      key === "longitude" ||
+      key === "delivery_long" ||
+      key === "delivery_lat"
+    ) {
       value = value ? parseFloat(value) : null;
     }
 
-    if (key === "call_frequency" || key === "tsp_call_frequency" || key === "tsp_call_duration") {
+    if (
+      key === "call_frequency" ||
+      key === "tsp_call_frequency" ||
+      key === "tsp_call_duration"
+    ) {
       value = value ? parseInt(value) : null;
     }
 
-    if (key.includes("ind_delivery") || key === "dead_dying_indicator" || key === "he_outlet" || key === "merchandising_call" || key === "bees_registered" || key === "draught_outlet" || key === "fridge_outlet") {
+    if (
+      key.includes("ind_delivery") ||
+      key === "dead_dying_indicator" ||
+      key === "he_outlet" ||
+      key === "merchandising_call" ||
+      key === "bees_registered" ||
+      key === "draught_outlet" ||
+      key === "fridge_outlet"
+    ) {
       if (typeof value === "string") {
-        value = value.toLowerCase() === "true" || value.toLowerCase() === "yes" || value === "1";
+        value =
+          value.toLowerCase() === "true" ||
+          value.toLowerCase() === "yes" ||
+          value === "1";
       }
     }
 
@@ -290,7 +314,9 @@ async function handler(req, res) {
       totalRows: rows.length,
     });
 
-    console.log(`Processing ${rows.length} rows with ${headers.length} columns`);
+    console.log(
+      `Processing ${rows.length} rows with ${headers.length} columns`
+    );
 
     // Create JSON batches
     const batches = await createJSONBatches(rows, headers, jobId);
@@ -300,9 +326,14 @@ async function handler(req, res) {
     const seedResults = await seedToSupabase(batches, jobId);
 
     // Calculate final results
-    const successCount = seedResults.filter((r) => r.status === "success").length;
+    const successCount = seedResults.filter(
+      (r) => r.status === "success"
+    ).length;
     const errorCount = seedResults.filter((r) => r.status === "error").length;
-    const totalRowsProcessed = seedResults.reduce((sum, r) => sum + r.rowsInserted, 0);
+    const totalRowsProcessed = seedResults.reduce(
+      (sum, r) => sum + r.rowsInserted,
+      0
+    );
 
     // Mark job as completed
     jobs.set(jobId, {

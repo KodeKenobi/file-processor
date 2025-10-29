@@ -733,7 +733,7 @@
               reader.onloadend = () => {
                 resolve({
                   success: true,
-                  data: reader.result.split(',')[1], // Remove data:application/pdf;base64, prefix
+                  data: reader.result.split(",")[1], // Remove data:application/pdf;base64, prefix
                   fileName: file.name,
                   type: file.type,
                 });
@@ -741,7 +741,7 @@
               reader.onerror = () => {
                 resolve({
                   success: false,
-                  error: 'Failed to read file',
+                  error: "Failed to read file",
                 });
               };
               reader.readAsDataURL(file);
@@ -819,7 +819,9 @@
                   "text-green-600"
                 );
               } else {
-                alert("API test failed: " + (result.message || "Unknown error"));
+                alert(
+                  "API test failed: " + (result.message || "Unknown error")
+                );
                 this.addActivity(
                   "API test failed",
                   "fas fa-exclamation-triangle",
